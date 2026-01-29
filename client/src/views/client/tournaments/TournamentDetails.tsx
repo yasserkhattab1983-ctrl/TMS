@@ -13,6 +13,7 @@ import {
 import PlayerList from "./PlayerList";
 import DrawSettings from "./DrawSettings";
 import Draw from "./Draw";
+import OrderOfPlay from "./OrderOfPlay";
 
 type EventItem = {
   name: string;
@@ -25,9 +26,14 @@ type EventItem = {
   matches: Array<Record<string, unknown>>;
 };
 
-type EventSection = "players" | "settings" | "draw";
+type EventSection = "players" | "settings" | "draw" | "orderOfPlay";
 
-type Tournament = {
+type Court = {
+  name: string;
+  active: boolean;
+};
+
+export type Tournament = {
   _id: string;
   title?: string;
   location?: string;
@@ -40,6 +46,7 @@ type Tournament = {
   events?: EventItem[];
   clientId?: string;
   client_id?: string;
+  courts?: Court[];
 };
 // API endpoint for clients
 const CLIENTS_API_URL = "http://localhost:5050/clients";
@@ -98,6 +105,14 @@ export default function TournamentDetails() {
   const [editAveragePoints, setEditAveragePoints] = useState("");
   const [editEarlyBirdFees, setEditEarlyBirdFees] = useState("");
 
+  const [isCourtsModalOpen, setIsCourtsModalOpen] = useState(false);
+  const [courts, setCourts] = useState<Court[]>(tournament?.courts || []);
+  const [newCourtName, setNewCourtName] = useState("");
+
+  useEffect(() => {
+    setCourts(tournament?.courts || []);
+  }, [tournament?.courts]);
+
   const activeEvent = useMemo(
     () => events.find((event) => event.name === activeEventId) || null,
     [events, activeEventId],
@@ -116,6 +131,26 @@ export default function TournamentDetails() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save events");
+    }
+  }
+
+  async function persistCourts(updatedCourts: Court[]) {
+    if (!tournamentId) return;
+    try {
+      const response = await fetch(`${API_URL}/${tournamentId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ courts: updatedCourts }),
+      });
+      if (!response.ok) {
+        throw new Error(`Request failed: ${response.status}`);
+      }
+      setCourts(updatedCourts);
+      setTournament((prev) =>
+        prev ? { ...prev, courts: updatedCourts } : prev,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save courts");
     }
   }
 
@@ -291,8 +326,30 @@ export default function TournamentDetails() {
     setIsEditEventModalOpen(false);
   }
 
+  function handleAddCourt() {
+    const trimmed = newCourtName.trim();
+    if (!trimmed) return;
+    if (courts.some((c) => c.name.toLowerCase() === trimmed.toLowerCase()))
+      return;
+    const updatedCourts = [...courts, { name: trimmed, active: true }];
+    persistCourts(updatedCourts);
+    setNewCourtName("");
+  }
+
+  function handleDeleteCourt(name: string) {
+    const updatedCourts = courts.filter((c) => c.name !== name);
+    persistCourts(updatedCourts);
+  }
+
+  function handleToggleCourt(name: string) {
+    const updatedCourts = courts.map((c) =>
+      c.name === name ? { ...c, active: !c.active } : c,
+    );
+    persistCourts(updatedCourts);
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-2">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-slate-900">
@@ -357,13 +414,20 @@ export default function TournamentDetails() {
             </div>
           )}
         </div>
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-2">
           <button
             type="button"
             className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
             onClick={() => setIsEventModalOpen(true)}
           >
-            + Add Event
+            Events
+          </button>
+          <button
+            type="button"
+            className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
+            onClick={() => setIsCourtsModalOpen(true)}
+          >
+            Courts
           </button>
         </div>
       </header>
@@ -430,6 +494,7 @@ export default function TournamentDetails() {
               </button>
             </div>
           </div>
+
           <nav className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -464,6 +529,17 @@ export default function TournamentDetails() {
             >
               Draw
             </button>
+            <button
+              type="button"
+              className={`inline-flex items-center rounded-full px-4 py-2 text-sm font-semibold transition ${
+                activeSection === "orderOfPlay"
+                  ? "bg-slate-900 text-white"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+              onClick={() => setActiveSection("orderOfPlay")}
+            >
+              Order of Play
+            </button>
           </nav>
 
           {activeSection === "players" && (
@@ -481,6 +557,12 @@ export default function TournamentDetails() {
           {activeSection === "draw" && (
             <Draw
               tournament={tournament?._id || ""}
+              event={activeEventId || ""}
+            />
+          )}
+          {activeSection === "orderOfPlay" && (
+            <OrderOfPlay
+              tournament={tournament ?? undefined}
               event={activeEventId || ""}
             />
           )}
@@ -742,6 +824,88 @@ export default function TournamentDetails() {
               >
                 Save changes
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isCourtsModalOpen && (
+        <div className="fixed inset-0 z-40">
+          <div
+            className="absolute inset-0 bg-slate-900/40"
+            onClick={() => setIsCourtsModalOpen(false)}
+          />
+          <div className="absolute left-1/2 top-10 w-full max-w-md -translate-x-1/2 rounded-lg bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h2 className="text-lg font-semibold text-slate-900">
+                Manage Courts
+              </h2>
+              <button
+                type="button"
+                className="text-sm font-medium text-slate-500 hover:text-slate-700"
+                onClick={() => setIsCourtsModalOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+            <div className="mt-4">
+              <div className="flex gap-2 mb-4">
+                <input
+                  type="text"
+                  className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  placeholder="Court name"
+                  value={newCourtName}
+                  onChange={(e) => setNewCourtName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleAddCourt();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
+                  onClick={handleAddCourt}
+                  disabled={!newCourtName.trim()}
+                >
+                  Add
+                </button>
+              </div>
+              <ul className="divide-y divide-slate-200">
+                {courts.length === 0 && (
+                  <li className="py-2 text-slate-500 text-sm">
+                    No courts added yet.
+                  </li>
+                )}
+                {courts.map((court) => (
+                  <li
+                    key={court.name}
+                    className="flex items-center justify-between py-2"
+                  >
+                    <span
+                      className={
+                        court.active ? "" : "line-through text-slate-400"
+                      }
+                    >
+                      {court.name}
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className={`rounded px-2 py-1 text-xs font-medium ${court.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}
+                        onClick={() => handleToggleCourt(court.name)}
+                      >
+                        {court.active ? "Active" : "Inactive"}
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded bg-rose-100 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-200"
+                        onClick={() => handleDeleteCourt(court.name)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         </div>

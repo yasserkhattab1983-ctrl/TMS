@@ -210,6 +210,7 @@ router.patch("/:id", async (req, res) => {
       gender,
       events,
       published,
+      courts,
     } = req.body || {};
 
     const updates = {};
@@ -232,6 +233,7 @@ router.patch("/:id", async (req, res) => {
       gender,
       events,
       published,
+      courts,
     };
 
     Object.entries(fields).forEach(([key, value]) => {
