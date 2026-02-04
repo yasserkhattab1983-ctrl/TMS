@@ -316,7 +316,7 @@ export default function Draw({
     }
     // Distribute teams into groups
     const groupArr: any[] = Array.from({ length: numGroups }, (_, i) => ({
-      name: `Group ${String.fromCharCode(65 + i)}`,
+      name: `Group ${i + 1}`,
       teams: [],
     }));
     teams.forEach((team, idx) => {

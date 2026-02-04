@@ -24,6 +24,8 @@ type EventItem = {
   players: Array<Record<string, unknown>>;
   draw: Record<string, unknown>;
   matches: Array<Record<string, unknown>>;
+  orderOfPlay?: Record<string, Record<string, string[]>>;
+  roundTimes?: Record<string, string>;
 };
 
 type EventSection = "players" | "settings" | "draw" | "orderOfPlay";

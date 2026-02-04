@@ -208,7 +208,7 @@ router.post("/", async (req, res) => {
       active: active || false,
     };
     const result = await collection.insertOne(newDocument);
-    return res.status(201).send(result);
+    return res.status(201).send({ uid: nextUid, ...result });
   } catch (err) {
     console.error(err);
     return res.status(500).send({ message: "Error creating player" });

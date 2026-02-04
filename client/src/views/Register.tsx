@@ -136,6 +136,9 @@ export default function Register() {
         );
       }
 
+      const data = await response.json();
+      const playerUid = data.uid || data.player?.uid || "";
+
       setForm({
         name: "",
         mobile: "",
@@ -147,9 +150,13 @@ export default function Register() {
         photo: "",
         idDocument: "",
       });
+
       toast.success({
         title: "Registration successful",
-        message: "Your profile has been created.",
+        message: playerUid
+          ? `Your profile has been created. Your unique ID is: ${playerUid}`
+          : "Your profile has been created.",
+        duration: 15000,
       });
     } catch (err: any) {
       console.log(err);

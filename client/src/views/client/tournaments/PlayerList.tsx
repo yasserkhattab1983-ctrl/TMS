@@ -277,6 +277,10 @@ export default function PlayerList({
       setSearchQuery("");
       setSearchResults([]);
       setIsModalOpen(false);
+      toast.success({
+        title: "Team Added",
+        message: "Team has been added successfully!",
+      });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Failed to add team");
     }
