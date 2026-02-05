@@ -1,3 +1,8 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Hide pdf-only elements on screen - they will be shown in PDF export */
+.pdf-only {
+  display: none;
+}

@@ -547,7 +547,7 @@ export default function Draw({
   }
 
   return (
-    <div className="max-w-6xl mx-auto flex flex-col md:flex-row gap-8">
+    <div className=" mx-auto flex flex-col md:flex-row gap-8">
       <div className="flex-1 min-w-0 space-y-4">
         <div className="rounded-lg border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-center gap-6 mb-4">

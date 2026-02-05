@@ -4,7 +4,7 @@ import Navbar from "./components/Navbar";
 const App = () => {
   return (
     <div className="min-h-screen w-full bg-slate-50">
-      <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-6 py-6">
+      <div className="mx-auto flex min-h-screen w-full max-w-[90rem] flex-col px-6 py-6">
         <Navbar />
         <main className="flex-1">
           <Outlet />

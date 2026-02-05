@@ -171,7 +171,7 @@ export default function Register() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-[90rem] space-y-6">
       <header className="space-y-3">
         {!localStorage.getItem("user_name") && (clientLogo || clientName) && (
           <div className="flex items-center gap-3">

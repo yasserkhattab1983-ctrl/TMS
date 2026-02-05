@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Tournament } from "./TournamentDetails";
 import { useToast } from "../../../components/Toast";
 import html2canvas from "html2canvas";
@@ -11,11 +11,27 @@ type PlayerMinimal = {
   points?: number;
 };
 
+type MatchNote = {
+  type: string;
+  time?: string;
+};
+
+const MATCH_NOTE_OPTIONS = [
+  { value: "", label: "" },
+  { value: "starting_at", label: "Starting at", requiresTime: true },
+  { value: "followed_by", label: "Followed by", requiresTime: false },
+  { value: "not_before", label: "Not before", requiresTime: true },
+  { value: "after_rest", label: "After suitable rest", requiresTime: false },
+  {
+    value: "after_rest_not_before",
+    label: "After rest not before",
+    requiresTime: true,
+  },
+];
+
 export default function OrderOfPlay({
-  event,
   tournament,
 }: {
-  event: string;
   tournament?: Tournament;
 }) {
   // Helper to get all days between start and end
@@ -35,35 +51,60 @@ export default function OrderOfPlay({
   const [activeDay, setActiveDay] = useState(days[0] || "");
   const [selectedEventId, setSelectedEventId] = useState<string>("");
   const [selectedGroupIndex, setSelectedGroupIndex] = useState<number>(0);
-  const [orderOfPlay, setOrderOfPlay] = useState<
+  // Unified orderOfPlay for all courts: { day: { court: [matchIds] } }
+  const [courtsOrderOfPlay, setCourtsOrderOfPlay] = useState<
     Record<string, Record<string, string[]>>
   >({});
   const [roundTimes, setRoundTimes] = useState<
     Record<string, Record<number, string>>
   >({});
-  const [allOrderOfPlay, setAllOrderOfPlay] = useState<
-    Record<string, Record<string, Record<string, string[]>>>
-  >({});
   const [playerInfoMap, setPlayerInfoMap] = useState<
     Record<string, PlayerMinimal>
   >({});
+  // Match notes: { matchId: { type, time? } }
+  const [matchNotes, setMatchNotes] = useState<Record<string, MatchNote>>({});
 
   const toast = useToast();
 
-  // Load all orderOfPlay from all events
+  // Load unified orderOfPlay from all events on mount
   useEffect(() => {
     if (!tournament?.events) {
-      setAllOrderOfPlay({});
+      setCourtsOrderOfPlay({});
+      setMatchNotes({});
       return;
     }
-    const aop = tournament.events.reduce(
-      (acc, e) => {
-        acc[e.name] = e.orderOfPlay || {};
-        return acc;
-      },
-      {} as Record<string, Record<string, Record<string, string[]>>>,
-    );
-    setAllOrderOfPlay(aop);
+    // Merge all events' orderOfPlay into a single structure by position
+    const unified: Record<string, Record<string, string[]>> = {};
+    const notes: Record<string, MatchNote> = {};
+    tournament.events.forEach((event) => {
+      const eventOop = event.orderOfPlay || {};
+      const eventNotes = event.matchNotes || {};
+      // Merge match notes
+      Object.assign(notes, eventNotes);
+      Object.keys(eventOop).forEach((day) => {
+        if (!unified[day]) unified[day] = {};
+        Object.keys(eventOop[day] || {}).forEach((court) => {
+          if (!unified[day][court]) unified[day][court] = [];
+          (eventOop[day][court] || []).forEach((matchId, idx) => {
+            if (matchId && matchId !== "") {
+              // Ensure array is long enough
+              while (unified[day][court].length <= idx) {
+                unified[day][court].push("");
+              }
+              // Only set if slot is empty
+              if (
+                !unified[day][court][idx] ||
+                unified[day][court][idx] === ""
+              ) {
+                unified[day][court][idx] = matchId;
+              }
+            }
+          });
+        });
+      });
+    });
+    setCourtsOrderOfPlay(unified);
+    setMatchNotes(notes);
   }, [tournament?.events]);
 
   const selectedEvent = useMemo(
@@ -71,21 +112,10 @@ export default function OrderOfPlay({
     [tournament?.events, selectedEventId],
   );
 
-  const mergedOrderOfPlay = useMemo(() => {
-    const merged: Record<string, string[]> = {};
-    // Include current orderOfPlay for selected event
-    const combinedAllOrderOfPlay = {
-      ...allOrderOfPlay,
-      [selectedEventId]: orderOfPlay,
-    };
-    Object.values(combinedAllOrderOfPlay).forEach((eventOop) => {
-      const dayOop = eventOop[activeDay] || {};
-      Object.keys(dayOop).forEach((court) => {
-        merged[court] = [...(merged[court] || []), ...dayOop[court]];
-      });
-    });
-    return merged;
-  }, [allOrderOfPlay, activeDay, orderOfPlay, selectedEventId]);
+  // Get current day's order of play
+  const currentDayOrderOfPlay = useMemo(() => {
+    return courtsOrderOfPlay[activeDay] || {};
+  }, [courtsOrderOfPlay, activeDay]);
 
   const activeCourts = useMemo(
     () => tournament?.courts?.filter((c) => c.active) || [],
@@ -157,11 +187,6 @@ export default function OrderOfPlay({
     };
   }, [tournament?.events]);
 
-  // Load saved orderOfPlay and roundTimes
-  useEffect(() => {
-    setOrderOfPlay(allOrderOfPlay[selectedEventId] || {});
-  }, [allOrderOfPlay, selectedEventId]);
-
   // Load roundTimes from any event that has them (round times are shared across events)
   useEffect(() => {
     if (!tournament?.events) {
@@ -179,24 +204,85 @@ export default function OrderOfPlay({
     }
   }, [tournament?.events]);
 
-  const handleDrop = (e: React.DragEvent, courtName: string) => {
+  const handleDrop = (
+    e: React.DragEvent,
+    courtName: string,
+    roundIndex?: number,
+  ) => {
     e.preventDefault();
     const matchId = e.dataTransfer.getData("text/plain");
-    if (!matchId || !matchId.startsWith(`match-${selectedEventId}-`)) return;
+    if (!matchId || !matchId.startsWith("match-")) return;
 
-    setOrderOfPlay((prev) => {
+    setCourtsOrderOfPlay((prev) => {
       const newOrder = { ...prev };
+      if (!newOrder[activeDay]) {
+        newOrder[activeDay] = {};
+      }
+      newOrder[activeDay] = { ...newOrder[activeDay] };
+
+      // Track original position for potential swap
+      let originalCourt = "";
+      let originalIdx = -1;
+
       // Remove matchId from all courts on this day
-      Object.keys(newOrder[activeDay] || {}).forEach((c) => {
-        newOrder[activeDay][c] = (newOrder[activeDay][c] || []).filter(
-          (id) => id !== matchId,
-        );
+      Object.keys(newOrder[activeDay]).forEach((c) => {
+        newOrder[activeDay][c] = [...(newOrder[activeDay][c] || [])];
+        const idx = newOrder[activeDay][c].indexOf(matchId);
+        if (idx !== -1) {
+          originalCourt = c;
+          originalIdx = idx;
+          newOrder[activeDay][c][idx] = "";
+        }
       });
-      // Add to the target court
-      newOrder[activeDay] = {
-        ...newOrder[activeDay],
-        [courtName]: [...(newOrder[activeDay]?.[courtName] || []), matchId],
-      };
+
+      // Ensure target court array exists
+      if (!newOrder[activeDay][courtName]) {
+        newOrder[activeDay][courtName] = [];
+      }
+      newOrder[activeDay][courtName] = [...newOrder[activeDay][courtName]];
+
+      // If roundIndex provided, place at specific position
+      if (roundIndex !== undefined) {
+        // Pad array to reach the target round index
+        while (newOrder[activeDay][courtName].length <= roundIndex) {
+          newOrder[activeDay][courtName].push("");
+        }
+
+        // Check if there's already a match at this position
+        const existingMatch = newOrder[activeDay][courtName][roundIndex];
+
+        // Place the match
+        newOrder[activeDay][courtName][roundIndex] = matchId;
+
+        // If swapping, put existing match at original position
+        if (
+          existingMatch &&
+          existingMatch !== "" &&
+          originalCourt &&
+          originalIdx !== -1
+        ) {
+          while (newOrder[activeDay][originalCourt].length <= originalIdx) {
+            newOrder[activeDay][originalCourt].push("");
+          }
+          newOrder[activeDay][originalCourt][originalIdx] = existingMatch;
+        }
+      } else {
+        // Append to end of court
+        newOrder[activeDay][courtName].push(matchId);
+      }
+
+      // Clean up trailing empty strings from all courts
+      Object.keys(newOrder[activeDay]).forEach((c) => {
+        while (
+          newOrder[activeDay][c].length > 0 &&
+          (newOrder[activeDay][c][newOrder[activeDay][c].length - 1] === "" ||
+            newOrder[activeDay][c][newOrder[activeDay][c].length - 1] ===
+              undefined)
+        ) {
+          newOrder[activeDay][c].pop();
+        }
+      });
+
       return newOrder;
     });
   };
@@ -206,55 +292,25 @@ export default function OrderOfPlay({
   };
 
   const handleDeleteMatch = (courtName: string, matchId: string) => {
-    // Extract the event ID from the matchId (format: match-EventName-GroupIndex-MatchIndex)
-    const parts = matchId.split("-");
-    if (parts.length < 4 || parts[0] !== "match") return;
-    const matchEventId = parts[1];
-
-    // If deleting from the currently selected event, update local orderOfPlay
-    if (matchEventId === selectedEventId) {
-      setOrderOfPlay((prev) => {
-        const newOrder = { ...prev };
-        if (!newOrder[activeDay]) {
-          newOrder[activeDay] = {};
-        }
-        newOrder[activeDay] = { ...newOrder[activeDay] };
-        if (!newOrder[activeDay][courtName]) {
-          newOrder[activeDay][courtName] = [];
-        }
-        newOrder[activeDay][courtName] = newOrder[activeDay][courtName].filter(
-          (id) => id !== matchId,
-        );
-        return newOrder;
-      });
-    } else {
-      // Update allOrderOfPlay for other events
-      setAllOrderOfPlay((prev) => {
-        const newAllOrder = { ...prev };
-        if (!newAllOrder[matchEventId]) {
-          newAllOrder[matchEventId] = {};
-        }
-        newAllOrder[matchEventId] = { ...newAllOrder[matchEventId] };
-        if (!newAllOrder[matchEventId][activeDay]) {
-          newAllOrder[matchEventId][activeDay] = {};
-        }
-        newAllOrder[matchEventId][activeDay] = {
-          ...newAllOrder[matchEventId][activeDay],
-        };
-        if (!newAllOrder[matchEventId][activeDay][courtName]) {
-          newAllOrder[matchEventId][activeDay][courtName] = [];
-        }
-        newAllOrder[matchEventId][activeDay][courtName] = newAllOrder[
-          matchEventId
-        ][activeDay][courtName].filter((id) => id !== matchId);
-        return newAllOrder;
-      });
-    }
+    setCourtsOrderOfPlay((prev) => {
+      const newOrder = { ...prev };
+      if (!newOrder[activeDay]) {
+        newOrder[activeDay] = {};
+      }
+      newOrder[activeDay] = { ...newOrder[activeDay] };
+      if (!newOrder[activeDay][courtName]) {
+        newOrder[activeDay][courtName] = [];
+      }
+      newOrder[activeDay][courtName] = newOrder[activeDay][courtName].filter(
+        (id) => id !== matchId,
+      );
+      return newOrder;
+    });
   };
 
   const isMatchScheduled = (groupIndex: number, matchIndex: number) => {
     const matchId = `match-${selectedEventId}-${groupIndex}-${matchIndex}`;
-    return Object.values(mergedOrderOfPlay).some((matches: string[]) =>
+    return Object.values(currentDayOrderOfPlay).some((matches: string[]) =>
       matches.includes(matchId),
     );
   };
@@ -263,12 +319,40 @@ export default function OrderOfPlay({
     e.dataTransfer.setData("text/plain", matchId);
   };
 
+  const handleMatchNoteChange = (matchId: string, type: string) => {
+    setMatchNotes((prev) => ({
+      ...prev,
+      [matchId]: {
+        ...prev[matchId],
+        type,
+        time: type ? prev[matchId]?.time : undefined,
+      },
+    }));
+  };
+
+  const handleMatchNoteTimeChange = (matchId: string, time: string) => {
+    setMatchNotes((prev) => ({
+      ...prev,
+      [matchId]: { ...prev[matchId], time },
+    }));
+  };
+
+  const formatTime = (time: string) => {
+    if (!time) return "";
+    const [hours, minutes] = time.split(":");
+    const hour = parseInt(hours, 10);
+    const ampm = hour >= 12 ? "PM" : "AM";
+    const displayHour = hour % 12 || 12;
+    return `${displayHour}:${minutes} ${ampm}`;
+  };
+
   const renderMatch = (
     match: any,
     groupIndex: number,
     matchIndex: number,
     eventName?: string,
     groupName?: string,
+    matchId?: string,
   ) => {
     const teamAIds = match.teamA || [];
     const teamBIds = match.teamB || [];
@@ -287,14 +371,57 @@ export default function OrderOfPlay({
       0,
     );
     const matchLabel = `Group ${groupIndex + 1} - Match ${matchIndex + 1}`;
+    const currentNote = matchId ? matchNotes[matchId] : undefined;
+    const selectedOption = MATCH_NOTE_OPTIONS.find(
+      (o) => o.value === currentNote?.type,
+    );
+    const requiresTime = selectedOption?.requiresTime || false;
+
     return (
       <div className="text-sm">
         {eventName && (
-          <div className="font-medium p-1 text-slate-500 truncate text-center leading-tight">
+          <div className="font-medium h-7 p-1 text-slate-500 truncate text-center leading-tight">
             {eventName} - {groupName || `Group ${groupIndex + 1}`}
-            <hr className="mt-2" />
           </div>
         )}
+        {/* Display-only version for PDF */}
+        {eventName && matchId && currentNote?.type && (
+          <div className="pdf-only text-xs text-center text-slate-600 mb-1 px-1">
+            {selectedOption?.label}
+            {requiresTime &&
+              currentNote?.time &&
+              ` ${formatTime(currentNote.time)}`}
+          </div>
+        )}
+        {/* Interactive version hidden from PDF */}
+        {eventName && matchId && (
+          <div className="flex gap-1 items-center px-1 mb-1 no-pdf">
+            <select
+              className="text-xs border rounded px-1 py-0.5 flex-1 min-w-0"
+              value={currentNote?.type || ""}
+              onChange={(e) => handleMatchNoteChange(matchId, e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {MATCH_NOTE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {requiresTime && (
+              <input
+                type="time"
+                className="text-xs border rounded px-1 py-0.5 w-21"
+                value={currentNote?.time || ""}
+                onChange={(e) =>
+                  handleMatchNoteTimeChange(matchId, e.target.value)
+                }
+                onClick={(e) => e.stopPropagation()}
+              />
+            )}
+          </div>
+        )}
+        <hr className="my-2" />
         <div className="space-y-0">
           {teamAPlayers.map((p: PlayerMinimal, idx: number) => (
             <div key={idx}>
@@ -322,37 +449,52 @@ export default function OrderOfPlay({
       const data = await response.json();
       const events = Array.isArray(data.events) ? data.events : [];
 
-      // Combine allOrderOfPlay with the current orderOfPlay for the selected event
-      const combinedOrderOfPlay = {
-        ...allOrderOfPlay,
-        ...(selectedEventId ? { [selectedEventId]: orderOfPlay } : {}),
-      };
-
       const updatedEvents = events.map((event: any) => {
         // Save roundTimes to all events (they're shared)
         let updatedEvent = { ...event, roundTimes };
 
-        // Update orderOfPlay for this event from combined data
-        const eventOrderOfPlay = combinedOrderOfPlay[event.name];
-        if (eventOrderOfPlay) {
-          // Filter orderOfPlay to only include matches from this event
-          const filteredOrderOfPlay = Object.keys(eventOrderOfPlay).reduce(
-            (acc, day) => {
-              acc[day] = Object.keys(eventOrderOfPlay[day] || {}).reduce(
-                (dayAcc, court) => {
-                  dayAcc[court] = (eventOrderOfPlay[day][court] || []).filter(
-                    (matchId) => matchId.startsWith(`match-${event.name}-`),
-                  );
-                  return dayAcc;
-                },
-                {} as Record<string, string[]>,
-              );
-              return acc;
-            },
-            {} as Record<string, Record<string, string[]>>,
-          );
-          updatedEvent = { ...updatedEvent, orderOfPlay: filteredOrderOfPlay };
-        }
+        // Filter courtsOrderOfPlay to only include matches from this event
+        // Use map to preserve positions (keep empty strings for other events' matches)
+        const filteredOrderOfPlay = Object.keys(courtsOrderOfPlay).reduce(
+          (acc, day) => {
+            acc[day] = Object.keys(courtsOrderOfPlay[day] || {}).reduce(
+              (dayAcc, court) => {
+                dayAcc[court] = (courtsOrderOfPlay[day][court] || []).map(
+                  (matchId) =>
+                    matchId.startsWith(`match-${event.name}-`) ? matchId : "",
+                );
+                // Trim trailing empty strings
+                while (
+                  dayAcc[court].length > 0 &&
+                  dayAcc[court][dayAcc[court].length - 1] === ""
+                ) {
+                  dayAcc[court].pop();
+                }
+                return dayAcc;
+              },
+              {} as Record<string, string[]>,
+            );
+            return acc;
+          },
+          {} as Record<string, Record<string, string[]>>,
+        );
+
+        // Filter matchNotes to only include matches from this event
+        const filteredMatchNotes = Object.keys(matchNotes).reduce(
+          (acc, matchId) => {
+            if (matchId.startsWith(`match-${event.name}-`)) {
+              acc[matchId] = matchNotes[matchId];
+            }
+            return acc;
+          },
+          {} as Record<string, MatchNote>,
+        );
+
+        updatedEvent = {
+          ...updatedEvent,
+          orderOfPlay: filteredOrderOfPlay,
+          matchNotes: filteredMatchNotes,
+        };
         return updatedEvent;
       });
       const patchResponse = await fetch(
@@ -364,19 +506,6 @@ export default function OrderOfPlay({
         },
       );
       if (!patchResponse.ok) throw new Error("Failed to save order of play");
-
-      // Update allOrderOfPlay with the saved data so switching events shows correct data
-      const newAllOrderOfPlay = updatedEvents.reduce(
-        (
-          acc: Record<string, Record<string, Record<string, string[]>>>,
-          event: any,
-        ) => {
-          acc[event.name] = event.orderOfPlay || {};
-          return acc;
-        },
-        {} as Record<string, Record<string, Record<string, string[]>>>,
-      );
-      setAllOrderOfPlay(newAllOrderOfPlay);
 
       toast.success({
         title: "Saved",
@@ -394,23 +523,11 @@ export default function OrderOfPlay({
     if (!confirm("Are you sure you want to delete all matches for this day?"))
       return;
 
-    // Clear orderOfPlay for the active day
-    setOrderOfPlay((prev) => {
+    // Clear courtsOrderOfPlay for the active day
+    setCourtsOrderOfPlay((prev) => {
       const newOrder = { ...prev };
       newOrder[activeDay] = {};
       return newOrder;
-    });
-
-    // Clear allOrderOfPlay for the active day for all events
-    setAllOrderOfPlay((prev) => {
-      const newAllOrder = { ...prev };
-      Object.keys(newAllOrder).forEach((eventId) => {
-        if (newAllOrder[eventId] && newAllOrder[eventId][activeDay]) {
-          newAllOrder[eventId] = { ...newAllOrder[eventId] };
-          newAllOrder[eventId][activeDay] = {};
-        }
-      });
-      return newAllOrder;
     });
 
     toast.success({
@@ -424,14 +541,36 @@ export default function OrderOfPlay({
     const element = document.getElementById("courts-section");
     if (!element) return;
     try {
+      // Temporarily show pdf-only elements and hide no-pdf elements
+      const pdfOnlyElements = element.querySelectorAll(".pdf-only");
+      const noPdfElements = element.querySelectorAll(".no-pdf");
+
+      pdfOnlyElements.forEach((el) => {
+        (el as HTMLElement).style.display = "block";
+      });
+      noPdfElements.forEach((el) => {
+        (el as HTMLElement).style.display = "none";
+      });
+
       const canvas = await html2canvas(element, {
         scale: 2,
-        ignoreElements: (el) => el.classList.contains("no-pdf"),
       });
+
+      // Restore original display states
+      pdfOnlyElements.forEach((el) => {
+        (el as HTMLElement).style.display = "";
+      });
+      noPdfElements.forEach((el) => {
+        (el as HTMLElement).style.display = "";
+      });
+
       const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF("p", "mm", "a4");
-      const imgWidth = 210;
-      const pageHeight = 295;
+
+      // Use landscape orientation for better fit with multiple courts
+      const pdf = new jsPDF("l", "mm", "a4");
+      const pageWidth = 297; // A4 landscape width
+      const pageHeight = 210; // A4 landscape height
+      const imgWidth = pageWidth - 10; // Leave some margin
       const imgHeight = (canvas.height * imgWidth) / canvas.width;
       let heightLeft = imgHeight;
       let position = 30; // Start below title and sub-header
@@ -452,20 +591,20 @@ export default function OrderOfPlay({
       pdf.setFontSize(12);
       pdf.text(subHeader, 10, 20);
 
-      pdf.addImage(imgData, "PNG", 0, position, imgWidth, imgHeight);
+      pdf.addImage(imgData, "PNG", 10, position, imgWidth, imgHeight);
       pdf.setFontSize(10);
-      pdf.text("Generated by Tournament Management System", 9, pageHeight - 10);
-      heightLeft -= pageHeight;
+      pdf.text("Generated by Tournament Management System", 10, pageHeight - 5);
+      heightLeft -= pageHeight - position;
 
       while (heightLeft >= 0) {
         position = heightLeft - imgHeight + 20;
         pdf.addPage();
-        pdf.addImage(imgData, "PNG", 0, position, imgWidth, imgHeight);
+        pdf.addImage(imgData, "PNG", 10, position, imgWidth, imgHeight);
         pdf.setFontSize(10);
         pdf.text(
           "Generated by Tournament Management System",
-          9,
-          pageHeight - 10,
+          10,
+          pageHeight - 5,
         );
         heightLeft -= pageHeight;
       }
@@ -481,15 +620,6 @@ export default function OrderOfPlay({
         message: error.message || "Failed to export PDF",
       });
     }
-  };
-
-  const formatTime = (time: string) => {
-    if (!time) return "";
-    const [hours, minutes] = time.split(":");
-    const hour = parseInt(hours, 10);
-    const ampm = hour >= 12 ? "PM" : "AM";
-    const displayHour = hour % 12 || 12;
-    return `${displayHour}:${minutes} ${ampm}`;
   };
 
   const getMatchFromId = (matchId: string) => {
@@ -669,20 +799,44 @@ export default function OrderOfPlay({
               const maxRounds = Math.max(
                 6,
                 ...activeCourts.map(
-                  (c) => mergedOrderOfPlay[c.name]?.length || 0,
+                  (c) => currentDayOrderOfPlay[c.name]?.length || 0,
                 ),
               );
+
+              // Check if a round has any match across all courts
+              const roundHasMatch = (roundIndex: number) => {
+                return activeCourts.some((court) => {
+                  const matchId =
+                    currentDayOrderOfPlay[court.name]?.[roundIndex];
+                  return matchId && matchId !== "";
+                });
+              };
+
               return (
                 <div className="overflow-x-auto">
-                  <div className="inline-flex gap-2">
-                    <div className="w-24">
-                      <div className="h-8"></div>
-                      <div className="space-y-1">
-                        {Array.from({ length: maxRounds }, (_, i) => (
-                          <div
-                            key={i}
-                            className="h-36 flex flex-col items-center justify-center font-medium text-slate-600"
-                          >
+                  {/* Header row with court names */}
+                  <div className="flex gap-2 mb-2">
+                    <div className="w-24 flex-shrink-0 h-8"></div>
+                    {activeCourts.map((court) => (
+                      <div key={court.name} className="w-64 flex-shrink-0">
+                        <h4 className="text-center font-medium text-slate-700 h-8 flex items-center justify-center">
+                          {court.name}
+                        </h4>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Round rows */}
+                  {Array.from({ length: maxRounds }, (_, i) => {
+                    const hasMatch = roundHasMatch(i);
+                    return (
+                      <div
+                        key={i}
+                        className={`flex gap-2 mb-2 ${!hasMatch ? "no-pdf" : ""}`}
+                      >
+                        {/* Round label column */}
+                        <div className="w-24 flex-shrink-0">
+                          <div className="h-48 flex flex-col items-center justify-center font-medium text-slate-600">
                             <div>Round {i + 1}</div>
                             <div className="relative mt-1">
                               <div className="text-sm w-24 bg-white p-1 flex items-start justify-center min-h-6">
@@ -705,40 +859,70 @@ export default function OrderOfPlay({
                                 className="no-pdf absolute inset-0 mt-0 pt-0 text-sm w-24 border rounded"
                               />
                             </div>
+                            <button
+                              className="no-pdf mt-1 text-xs bg-blue-500 text-white px-2 py-0.5 rounded hover:bg-blue-600 w-full"
+                              onClick={() => {
+                                const roundTime =
+                                  roundTimes[activeDay]?.[i] || "";
+                                if (!roundTime) return;
+                                const matchIds = activeCourts
+                                  .map(
+                                    (court) =>
+                                      currentDayOrderOfPlay[court.name]?.[i],
+                                  )
+                                  .filter((id) => id && id !== "");
+                                if (matchIds.length === 0) return;
+                                setMatchNotes((prev) => {
+                                  const updated = { ...prev };
+                                  matchIds.forEach((matchId) => {
+                                    updated[matchId] = {
+                                      type: "starting_at",
+                                      time: roundTime,
+                                    };
+                                  });
+                                  return updated;
+                                });
+                              }}
+                            >
+                              Apply to all
+                            </button>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                    {activeCourts.map((court) => (
-                      <div key={court.name} className="min-w-48">
-                        <h4 className="text-center font-medium text-slate-700 h-8 flex items-center justify-center">
-                          {court.name}
-                        </h4>
-                        <div className="space-y-1">
-                          {Array.from({ length: maxRounds }, (_, i) => {
-                            const matchId = mergedOrderOfPlay[court.name]?.[i];
-                            if (!matchId)
-                              return (
+                        </div>
+
+                        {/* Court cells for this round */}
+                        {activeCourts.map((court) => {
+                          const matchId =
+                            currentDayOrderOfPlay[court.name]?.[i];
+                          if (!matchId || matchId === "") {
+                            return (
+                              <div
+                                key={court.name}
+                                className="w-64 flex-shrink-0"
+                              >
                                 <div
-                                  key={i}
-                                  className="h-36 border-2 border-dashed border-slate-200 rounded flex items-center justify-center text-slate-400 text-sm no-pdf"
-                                  onDrop={(e) => handleDrop(e, court.name)}
+                                  className="h-48 border-2 border-dashed border-slate-200 rounded flex items-center justify-center text-slate-400 text-sm no-pdf"
+                                  onDrop={(e) => handleDrop(e, court.name, i)}
                                   onDragOver={handleDragOver}
                                 >
                                   Drop here
                                 </div>
-                              );
-                            const matchData = getMatchFromId(matchId);
-                            return (
+                              </div>
+                            );
+                          }
+                          const matchData = getMatchFromId(matchId);
+                          return (
+                            <div
+                              key={court.name}
+                              className="w-64 flex-shrink-0"
+                            >
                               <div
-                                key={i}
-                                className="p-1 pt-0 bg-slate-100 rounded text-sm h-36 flex items-start cursor-move overflow-hidden"
-                                draggable={matchId.startsWith(
-                                  `match-${selectedEventId}-`,
-                                )}
+                                className="p-2 pt-0 bg-slate-100 rounded text-sm h-48 flex items-start cursor-move overflow-hidden relative"
+                                draggable={true}
                                 onDragStart={(e) => handleDragStart(e, matchId)}
+                                onDrop={(e) => handleDrop(e, court.name, i)}
+                                onDragOver={handleDragOver}
                               >
-                                <div className="flex-1">
+                                <div className="flex-1 min-w-0 ">
                                   {matchData
                                     ? renderMatch(
                                         matchData.match,
@@ -748,11 +932,12 @@ export default function OrderOfPlay({
                                         (
                                           matchData.event?.draw?.groups as any[]
                                         )?.[matchData.groupIndex]?.name,
+                                        matchId,
                                       )
                                     : matchId}
                                 </div>
                                 <button
-                                  className="no-pdf ml-2 text-red-500 hover:text-red-700 font-bold"
+                                  className="no-pdf absolute top-1 right-1 text-red-500 hover:text-red-700 font-bold text-lg leading-none"
                                   onClick={() =>
                                     handleDeleteMatch(court.name, matchId)
                                   }
@@ -760,12 +945,12 @@ export default function OrderOfPlay({
                                   ×
                                 </button>
                               </div>
-                            );
-                          })}
-                        </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
               );
             })()}

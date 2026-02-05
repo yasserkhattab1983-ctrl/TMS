@@ -26,6 +26,7 @@ type EventItem = {
   matches: Array<Record<string, unknown>>;
   orderOfPlay?: Record<string, Record<string, string[]>>;
   roundTimes?: Record<string, string>;
+  matchNotes?: Record<string, { type: string; time?: string }>;
 };
 
 type EventSection = "players" | "settings" | "draw" | "orderOfPlay";
@@ -563,10 +564,7 @@ export default function TournamentDetails() {
             />
           )}
           {activeSection === "orderOfPlay" && (
-            <OrderOfPlay
-              tournament={tournament ?? undefined}
-              event={activeEventId || ""}
-            />
+            <OrderOfPlay tournament={tournament ?? undefined} />
           )}
         </section>
       ) : null}
