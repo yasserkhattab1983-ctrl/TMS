@@ -150,6 +150,7 @@ router.post("/", async (req, res) => {
       gender,
       events,
       published,
+      scoreSystem,
     } = req.body || {};
 
     if (!clientId || !title || !location) {
@@ -176,6 +177,7 @@ router.post("/", async (req, res) => {
       gender,
       events: Array.isArray(events) ? events : [],
       published: typeof published === "boolean" ? published : false,
+      scoreSystem: typeof scoreSystem === "number" ? scoreSystem : 1,
       createdAt: new Date(),
     };
 
@@ -211,6 +213,7 @@ router.patch("/:id", async (req, res) => {
       events,
       published,
       courts,
+      scoreSystem,
     } = req.body || {};
 
     const updates = {};
@@ -234,6 +237,7 @@ router.patch("/:id", async (req, res) => {
       events,
       published,
       courts,
+      scoreSystem,
     };
 
     Object.entries(fields).forEach(([key, value]) => {

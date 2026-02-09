@@ -14,6 +14,7 @@ import PlayerList from "./PlayerList";
 import DrawSettings from "./DrawSettings";
 import Draw from "./Draw";
 import OrderOfPlay from "./OrderOfPlay";
+import { useToast } from "../../../components/Toast";
 
 type EventItem = {
   name: string;
@@ -50,15 +51,50 @@ export type Tournament = {
   clientId?: string;
   client_id?: string;
   courts?: Court[];
+  scoreSystem?: number;
 };
 // API endpoint for clients
 const CLIENTS_API_URL = "http://localhost:5050/clients";
 const API_URL = "http://localhost:5050/tournaments";
 
 export default function TournamentDetails() {
+  const toast = useToast();
   const { tournamentId } = useParams();
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  // Score system state
+  const [scoreSystem, setScoreSystem] = useState<number | null>(null);
+  // Set score system from tournament data
+  useEffect(() => {
+    if (tournament && typeof tournament.scoreSystem === "number") {
+      setScoreSystem(tournament.scoreSystem);
+    }
+  }, [tournament]);
+  // Persist score system to backend
+  async function persistScoreSystem(newScoreSystem: number) {
+    if (!tournamentId) return;
+    try {
+      const response = await fetch(`${API_URL}/${tournamentId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scoreSystem: newScoreSystem }),
+      });
+      if (!response.ok) {
+        throw new Error(`Request failed: ${response.status}`);
+      }
+      setTournament((prev) =>
+        prev ? { ...prev, scoreSystem: newScoreSystem } : prev,
+      );
+      toast.success({
+        title: "success",
+        message: "Score system updated successfully!",
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to save score system",
+      );
+    }
+  }
   const [error, setError] = useState<string | null>(null);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [currency, setCurrency] = useState("");
@@ -417,7 +453,7 @@ export default function TournamentDetails() {
             </div>
           )}
         </div>
-        <div className="flex justify-end gap-2">
+        <div className="flex justify-end gap-2 items-end">
           <button
             type="button"
             className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
@@ -432,6 +468,33 @@ export default function TournamentDetails() {
           >
             Courts
           </button>
+          {/* Score System Select beside buttons */}
+          <div className="ml-2">
+            <label
+              htmlFor="score-system-select"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              Score System
+            </label>
+            <select
+              id="score-system-select"
+              className="rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              value={scoreSystem ?? ""}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                setScoreSystem(val);
+                persistScoreSystem(val);
+              }}
+            >
+              <option value="" disabled>
+                Select score system
+              </option>
+              <option value={1}>One set 6 games</option>
+              <option value={2}>Best of 3 sets</option>
+              <option value={3}>2 sets - final Set 10 points</option>
+              <option value={4}>2 short sets - final set 10 points</option>
+            </select>
+          </div>
         </div>
       </header>
 
